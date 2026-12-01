@@ -1274,7 +1274,7 @@
 <script>
 /**
  * ============================================================================
- * NEON DASH: OVERDRIVE — EDIÇÃO COMPLETA COM SETORES, MISSÕES E PATENTES
+ * NEON DASH — EDIÇÃO COMPLETA COM SETORES, MISSÕES E PATENTES
  * ============================================================================
  */
 
@@ -1475,12 +1475,18 @@ class SoundManager {
     }
 
     init() {
-        if (!this.ctx) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            this.ctx = new AudioCtx();
-        }
-        if (this.ctx.state === 'suspended') {
-            this.ctx.resume();
+        try {
+            if (!this.ctx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {
+                    this.ctx = new AudioCtx();
+                }
+            }
+            if (this.ctx && this.ctx.state === 'suspended') {
+                this.ctx.resume().catch(() => {});
+            }
+        } catch (e) {
+            // Ignora erro de áudio caso o navegador/dispositivo não possua saída de som
         }
     }
 
@@ -3387,16 +3393,16 @@ class NeonDashGame {
 
         this.wrapper.addEventListener('mousedown', handlePointerDown);
         window.addEventListener('mouseup', handlePointerUp);
-        this.wrapper.addEventListener('touchstart', (e) => {
-            if (!e.target.closest('button') && !e.target.closest('.overlay-screen')) {
-                e.preventDefault();
-                handlePointerDown(e);
-            }
-        }, { passive: false });
-        window.addEventListener('touchend', handlePointerUp);
-
-        document.getElementById('start-btn').addEventListener('click', () => this.startGame());
-        document.getElementById('restart-btn').addEventListener('click', () => this.startGame());
+        document.getElementById('start-btn').addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.startGame();
+        });
+        document.getElementById('restart-btn').addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.startGame();
+        });
         document.getElementById('pause-btn').addEventListener('click', (e) => {
             e.stopPropagation();
             if (this.state === 'PLAYING' || this.state === 'PAUSED') this.togglePause();
@@ -3511,78 +3517,86 @@ class NeonDashGame {
     }
 
     startGame() {
-        if (this.gameOverTimeout) {
-            clearTimeout(this.gameOverTimeout);
-            this.gameOverTimeout = null;
+        try {
+            if (this.gameOverTimeout) {
+                clearTimeout(this.gameOverTimeout);
+                this.gameOverTimeout = null;
+            }
+            this.sound.init();
+            this.resize();
+            this.state = 'PLAYING';
+            this.score = 0;
+            this.orbsCollected = 0;
+            this.combo = 1;
+            this.maxComboRun = 1;
+            this.comboTimer = 0;
+            this.doubleJumpsRun = 0;
+            this.sectorIndex = 0;
+            this.sectorStartScore = 0;
+            this.sectorsClearedRun = 0;
+            this.sectorFlashAlpha = 0;
+            this.currentSpeed = this.baseSpeed;
+            this.shakeTimer = 0;
+            this.hitStopTimer = 0;
+            this.lastTime = performance.now();
+
+            if (this.activeMissions.every(m => m.completed)) {
+                this.activeMissions = this.pickMissions();
+            } else {
+                this.activeMissions.forEach(m => {
+                    if (!m.completed) m.progress = 0;
+                });
+            }
+
+            this.env.reset();
+            this.effects.reset();
+            this.entities.reset();
+            this.player.reset(this.groundY);
+
+            const startScreen = document.getElementById('start-screen');
+            startScreen.classList.add('hidden');
+            startScreen.style.display = 'none';
+            document.getElementById('pause-screen').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.add('hidden');
+
+            this.updateScoreUI();
+            this.updateComboUI();
+            this.updateSectorUI();
+            this.renderMissionLists();
+        } catch (err) {
+            console.error('Erro ao iniciar NEON DASH:', err);
         }
-        this.sound.init();
-        this.state = 'PLAYING';
-        this.score = 0;
-        this.orbsCollected = 0;
-        this.combo = 1;
-        this.maxComboRun = 1;
-        this.comboTimer = 0;
-        this.doubleJumpsRun = 0;
-        this.sectorIndex = 0;
-        this.sectorStartScore = 0;
-        this.sectorsClearedRun = 0;
-        this.sectorFlashAlpha = 0;
-        this.currentSpeed = this.baseSpeed;
-        this.shakeTimer = 0;
-        this.hitStopTimer = 0;
+    }
 
-        if (this.activeMissions.every(m => m.completed)) {
-            this.activeMissions = this.pickMissions();
-        } else {
-            this.activeMissions.forEach(m => {
-                if (!m.completed) m.progress = 0;
-            });
-        }
+    updateScoreUI() {
+        const formatted = String(Math.floor(this.score)).padStart(5, '0');
+        if (this.scoreDisplay) this.scoreDisplay.textContent = formatted;
+    }
 
-        this.env.reset();
-        this.effects.reset();
-        this.entities.reset();
-        this.player.reset(this.groundY);
-
-        document.getElementById('start-screen').classList.add('hidden');
-        document.getElementById('pause-screen').classList.add('hidden');
-        document.getElementById('gameover-screen').classList.add('hidden');
-        this.updateScoreUI();
-        this.updateComboUI();
-        this.updateSectorUI();
-        this.renderMissionLists();
+    updateHighScoreUI() {
+        const formatted = String(Math.floor(this.highScore)).padStart(5, '0');
+        if (this.highScoreDisplay) this.highScoreDisplay.textContent = formatted;
     }
 
     triggerGameOver() {
         this.state = 'GAMEOVER';
         this.shakeTimer = 0.35;
-        this.hitStopTimer = 0;
         this.sound.playGameOver();
-        this.triggerRumble(260, 0.8, 0.9);
+        this.triggerRumble(280, 0.8, 0.9);
 
-        const cx = this.player.x + this.player.size / 2;
-        const cy = this.player.y + this.player.size / 2;
-
-        this.effects.emitShockwave(cx, cy, this.player.skin.primary, 100);
-        this.effects.emitParticles(cx, cy, 28, {
+        const px = this.player.x + this.player.size / 2;
+        const py = this.player.y + this.player.size / 2;
+        this.effects.emitShockwave(px, py, '#ec4899', 130);
+        this.effects.emitParticles(px, py, 28, {
             color: this.player.skin.primary,
-            speedX: [-300, 300],
-            speedY: [-360, 110],
-            size: [4, 10],
-            life: [0.35, 0.85],
-            gravity: 650
-        });
-        this.effects.emitParticles(cx, cy, 14, {
-            color: '#ffffff',
-            speedX: [-220, 220],
-            speedY: [-280, 90],
-            size: [3, 6],
-            life: [0.25, 0.6],
-            gravity: 500
+            speedX: [-260, 260],
+            speedY: [-320, 80],
+            size: [4, 9],
+            life: [0.35, 0.8],
+            gravity: 520
         });
 
         const finalScore = Math.floor(this.score);
-        this.saveToLeaderboard(finalScore);
         let isNewRecord = false;
         if (finalScore > this.highScore) {
             this.highScore = finalScore;
@@ -3591,31 +3605,29 @@ class NeonDashGame {
             isNewRecord = true;
         }
 
+        this.saveToLeaderboard(finalScore);
         this.renderMissionLists();
 
-        if (this.gameOverTimeout) clearTimeout(this.gameOverTimeout);
-        this.gameOverTimeout = setTimeout(() => {
-            if (this.state !== 'GAMEOVER') return;
-            document.getElementById('final-score').textContent = finalScore;
-            document.getElementById('final-sector').textContent = String(this.sectorIndex + 1).padStart(2, '0');
-            document.getElementById('final-orbs').textContent = this.orbsCollected;
-            document.getElementById('final-highscore').textContent = this.highScore;
-            document.getElementById('new-record-badge').style.display = isNewRecord ? 'inline-block' : 'none';
-            document.getElementById('gameover-screen').classList.remove('hidden');
-        }, 420);
+        document.getElementById('final-score').textContent = finalScore;
+        document.getElementById('final-sector').textContent = String(this.sectorIndex + 1).padStart(2, '0');
+        document.getElementById('final-orbs').textContent = this.orbsCollected;
+        document.getElementById('final-highscore').textContent = this.highScore;
+        document.getElementById('new-record-badge').style.display = isNewRecord ? 'inline-block' : 'none';
+        document.getElementById('gameover-screen').classList.remove('hidden');
     }
 
-    updateScoreUI() {
-        const displayVal = Math.floor(this.score);
-        this.scoreDisplay.textContent = String(displayVal).padStart(5, '0');
-
-        if (displayVal > this.highScore) {
-            this.highScoreDisplay.textContent = String(displayVal).padStart(5, '0');
-        }
-    }
-
-    updateHighScoreUI() {
-        this.highScoreDisplay.textContent = String(this.highScore).padStart(5, '0');
+    returnToMenu() {
+        this.state = 'START';
+        document.getElementById('pause-screen').classList.add('hidden');
+        document.getElementById('gameover-screen').classList.add('hidden');
+        const startScreen = document.getElementById('start-screen');
+        startScreen.style.display = 'flex';
+        startScreen.classList.remove('hidden');
+        this.env.reset();
+        this.entities.reset();
+        this.effects.reset();
+        this.player.reset(this.groundY);
+        this.renderMissionLists();
     }
 
     updateComboUI() {
@@ -3827,3 +3839,23 @@ class NeonDashGame {
 
         this.ctx.restore();
     }
+
+    loop(timestamp) {
+        if (!this.lastTime) this.lastTime = timestamp;
+        const dt = Math.min((timestamp - this.lastTime) / 1000, 0.05);
+        this.lastTime = timestamp;
+
+        this.pollGamepad();
+        this.update(dt);
+        this.draw();
+
+        requestAnimationFrame(this.loop);
+    }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    new NeonDashGame();
+});
+</script>
+</body>
+</html>
